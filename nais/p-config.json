@@ -215,6 +215,11 @@
       "cluster": "prod-gcp"
     },
     {
+      "app": "tisju",
+      "namespace": "tisju",
+      "cluster": "prod-gcp"
+    },
+    {
       "app": "eux-neessi",
       "namespace": "eessibasis",
       "cluster": "prod-gcp"
