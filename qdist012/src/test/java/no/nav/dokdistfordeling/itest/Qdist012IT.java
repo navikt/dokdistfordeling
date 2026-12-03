@@ -6,6 +6,7 @@ import io.github.resilience4j.retry.RetryRegistry;
 import jakarta.jms.JMSException;
 import jakarta.jms.Queue;
 import jakarta.jms.TextMessage;
+import jakarta.persistence.EntityManager;
 import jakarta.xml.bind.JAXBContext;
 import jakarta.xml.bind.JAXBException;
 import jakarta.xml.bind.Unmarshaller;
@@ -31,6 +32,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.wiremock.spring.EnableWireMock;
 
 import java.io.IOException;
@@ -89,6 +91,12 @@ public class Qdist012IT {
 	private JmsTemplate jmsTemplate;
 
 	@Autowired
+	private EntityManager entityManager;
+
+	@Autowired
+	private TransactionTemplate transactionTemplate;
+
+	@Autowired
 	private Queue qdist008;
 
 	@Autowired
@@ -118,6 +126,11 @@ public class Qdist012IT {
 
 		stubNaisTexasToken();
 		Mockito.reset(bucketStorage);
+
+		transactionTemplate.executeWithoutResult(_ -> {
+			entityManager.createQuery("delete from DistribuerJournalpostInfo")
+					.executeUpdate();
+		});
 	}
 
 	@Test
@@ -444,12 +457,13 @@ public class Qdist012IT {
 		// Forsendelse for gitt journalpostId eksisterer allerede, men med en annen bestillingsId.
 		// Dette kan skje dersom en race condition oppstår i rdist002, hvor to forsendelser for samme
 		// journalpostId opprettes samtidig, og begge havner på qdist012 med forskjellig bestillingsId.
-		distribuerJournalpostInfoRepository.save(DistribuerJournalpostInfo.builder()
+		transactionTemplate.executeWithoutResult(_ ->
+				distribuerJournalpostInfoRepository.persist(DistribuerJournalpostInfo.builder()
 				.journalpostId(Long.parseLong(JOURNALPOST_ID))
 				.bestillingsId("en-annen-bestillings-id")
 				.opprettetAv("test")
 				.opprettetDato(LocalDateTime.now())
-				.build());
+				.build()));
 
 		String message = classpathToString("qdist012/qdist012-happy.xml");
 		sendStringMessageWithHeaders(qdist012, message);
@@ -458,8 +472,6 @@ public class Qdist012IT {
 		verify(exactly(0), postRequestedFor(urlEqualTo(SAF_GRAPHQL_URL)));
 		verify(exactly(0), getRequestedFor(urlEqualTo(SAF_HENT_DOKUMENT_ARKIV)));
 		verify(exactly(0), getRequestedFor(urlEqualTo(SAF_HENT_DOKUMENT_SLADDET)));
-
-		distribuerJournalpostInfoRepository.deleteAll();
 	}
 
 	private void sendStringMessageWithHeaders(Queue queue, final String message) {

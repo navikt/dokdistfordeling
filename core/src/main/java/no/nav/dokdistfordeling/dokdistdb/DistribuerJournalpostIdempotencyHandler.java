@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Optional;
 
 import static no.nav.dokdistfordeling.constants.Constants.USER_ID;
 import static org.apache.commons.lang3.StringUtils.isBlank;
@@ -26,7 +27,6 @@ public class DistribuerJournalpostIdempotencyHandler {
 
 	@Transactional
 	public void opprettDistribuerJournalpostInfo(Long journalpostId, String bestillingsId) {
-
 		validateBestillingsId(bestillingsId);
 		log.info("opprettDistribuerJournalpostInfo har mottatt kall om å persistere distribuerJournalpostInfo for journalpostId={}", journalpostId);
 		DistribuerJournalpostInfo distribuerJournalpostInfo = DistribuerJournalpostInfo.builder()
@@ -36,16 +36,16 @@ public class DistribuerJournalpostIdempotencyHandler {
 				.opprettetDato(LocalDateTime.now())
 				.build();
 
-		distribuerJournalpostInfoRepository.save(distribuerJournalpostInfo);
+		distribuerJournalpostInfoRepository.persist(distribuerJournalpostInfo);
 	}
 
 	public DistribuerJournalpostInfoResponse hentDistribuerJournalpostInfo(Long journalpostId) {
-		DistribuerJournalpostInfo distribuerJournalpost = distribuerJournalpostInfoRepository.findDistribuerJournalpostInfoByJournalpostId(journalpostId);
+		Optional<DistribuerJournalpostInfo> distribuerJournalpost = distribuerJournalpostInfoRepository.findById(journalpostId);
 
-		return distribuerJournalpost == null ? null : DistribuerJournalpostInfoResponse.builder()
-				.journalpostId(distribuerJournalpost.getJournalpostId())
-				.bestillingsId(distribuerJournalpost.getBestillingsId())
-				.build();
+		return distribuerJournalpost.map(distribuerJournalpostInfo -> DistribuerJournalpostInfoResponse.builder()
+				.journalpostId(distribuerJournalpostInfo.getJournalpostId())
+				.bestillingsId(distribuerJournalpostInfo.getBestillingsId())
+				.build()).orElse(null);
 	}
 
 	private static String getUserId() {
