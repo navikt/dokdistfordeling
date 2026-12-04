@@ -22,6 +22,8 @@ public class DistribuerJournalpostTransaksjon {
 
 	@Transactional(propagation = REQUIRES_NEW)
 	public void distribuer(Long journalpostId, String bestillingsId, HentDokumenterFraJoark melding) {
+		// transaksjonen committes etter at meldingen er lagt på kø
+		// hvis MQ feil så vil den rulle tilbake insert av raden men meldingen vil være sendt allerede
 		idempotencyHandler.opprettDistribuerJournalpostInfo(journalpostId, bestillingsId);
 		distribuerForsendelseProducer.produce(melding, bestillingsId, journalpostId.toString());
 	}

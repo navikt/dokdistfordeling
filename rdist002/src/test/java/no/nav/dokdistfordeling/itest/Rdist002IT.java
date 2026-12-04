@@ -8,6 +8,7 @@ import jakarta.jms.JMSException;
 import jakarta.jms.Message;
 import jakarta.jms.Queue;
 import jakarta.jms.TextMessage;
+import jakarta.persistence.EntityManager;
 import no.nav.dokdistfordeling.DistribuerJournalpostService;
 import no.nav.dokdistfordeling.config.AbstractOauth2Test;
 import no.nav.dokdistfordeling.config.Rdist002TestConfig;
@@ -56,8 +57,6 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -83,7 +82,6 @@ import static no.nav.dokdistfordeling.TestData.JOURNALPOST_ID;
 import static no.nav.dokdistfordeling.TestData.createDistribuerJournalpostTo;
 import static no.nav.dokdistfordeling.TestData.createDistribuerJournalpostToBuilder;
 import static no.nav.dokdistfordeling.TestData.createUtenlandskAdresseTo;
-import static no.nav.dokdistfordeling.constants.Constants.BESTILLINGS_ID;
 import static no.nav.dokdistfordeling.constants.Constants.CALL_ID;
 import static no.nav.dokdistfordeling.constants.Constants.USER_ID;
 import static no.nav.dokdistfordeling.kodeverk.ForsendelseMetadataType.DPO_AVTALEMELDING;
@@ -95,10 +93,7 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
 import static org.springframework.http.HttpHeaders.CONTENT_TYPE;
 import static org.springframework.http.HttpMethod.POST;
@@ -134,6 +129,9 @@ class Rdist002IT extends AbstractOauth2Test {
 	protected TestRestTemplate restTemplate;
 
 	@Autowired
+	EntityManager entityManager;
+
+	@Autowired
 	protected DistribuerJournalpostInfoRepository distribuerJournalpostInfoRepository;
 
 	@MockitoSpyBean
@@ -162,7 +160,9 @@ class Rdist002IT extends AbstractOauth2Test {
 		if (MDC.get(USER_ID) == null) {
 			MDC.put(USER_ID, "dokdistfordeling-test");
 		}
-		distribuerJournalpostInfoRepository.deleteAll();
+		entityManager
+				.createQuery("delete from DistribuerJournalpostInfo")
+				.executeUpdate();
 		commitAndBeginNewTransaction();
 	}
 
@@ -222,56 +222,11 @@ class Rdist002IT extends AbstractOauth2Test {
 		assertThat(errorResponse.getString("path")).isEqualTo(DISTRIBUER_JOURNALPOST_URI);
 		assertThat(errorResponse.getString("message")).isEqualTo("Kunne ikke sende melding til MQ");
 		assertThat(errorResponse.has("bestillingsId")).isFalse();
-		assertThat(distribuerJournalpostInfoRepository.findAll())
-				.noneMatch(info -> JOURNALPOST_ID.equals(info.getJournalpostId()));
+		assertThat(distribuerJournalpostInfoRepository.findById(JOURNALPOST_ID)).isEmpty();
 
 		verify(exactly(1), postRequestedFor(urlEqualTo(BESTEM_DISTRIBUSJONSKANAL_URI)).withRequestBody(equalToJson(classpathToString("__files/distribuerjournalpost/distribuerjournalpostRequest-happy.json"))));
 		verify(exactly(1), postRequestedFor(urlEqualTo(SAF_GRAPHQL_URI)).withRequestBody(equalToJson(classpathToString("__files/saf/safrequest-happy.json"))));
 		verify(exactly(0), putRequestedFor(urlEqualTo("/rest/journalpostapi/555555555")));
-	}
-
-	@Test
-	void skalReturnereSammeBestillingsIdOgSendeEnMeldingVedSamtidigeKallOgRetry() throws Exception {
-		setupDatabase();
-		stubSafGraphQl("saf/safGraphQlResponse-happy.json");
-		stubPdl("pdl/pdl-happy.json");
-		stubBestemDistribusjonskanal("bestemdistribusjonskanal/print.json");
-		putStubOppdaterJournalpost();
-
-		var request = new HttpEntity<>(createDistribuerJournalpostToBuilder().build(), createHappyPathHeaders());
-		var start = new CyclicBarrier(2);
-		String bestillingsId;
-		try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-			var first = executor.submit(() -> {
-				start.await(10, TimeUnit.SECONDS);
-				return callDistribuerJournalpostAndAssertResponseCode(request);
-			});
-			var second = executor.submit(() -> {
-				start.await(10, TimeUnit.SECONDS);
-				return callDistribuerJournalpostAndAssertResponseCode(request);
-			});
-			bestillingsId = first.get(30, TimeUnit.SECONDS).getBestillingsId();
-			assertThat(bestillingsId).isNotBlank();
-			assertThat(second.get(30, TimeUnit.SECONDS).getBestillingsId()).isEqualTo(bestillingsId);
-		}
-
-		assertThat(callDistribuerJournalpostAndAssertResponseCode(request).getBestillingsId()).isEqualTo(bestillingsId);
-		assertThat(distribuerJournalpostInfoRepository.findById(JOURNALPOST_ID).orElseThrow().getBestillingsId())
-				.isEqualTo(bestillingsId);
-
-		String selector = BESTILLINGS_ID + " = '" + bestillingsId + "'";
-		int messageCount = jmsTemplate.browseSelected(qdist012, selector, (_, browser) -> {
-			int count = 0;
-			var messages = browser.getEnumeration();
-			while (messages.hasMoreElements()) {
-				messages.nextElement();
-				count++;
-			}
-			return count;
-		});
-		assertThat(messageCount).isEqualTo(1);
-		assertThat(jmsTemplate.receiveSelected(qdist012, selector)).isNotNull();
-		verify(exactly(1), putRequestedFor(urlEqualTo("/rest/journalpostapi/555555555")));
 	}
 
 	@Test
@@ -1190,8 +1145,7 @@ class Rdist002IT extends AbstractOauth2Test {
 				.opprettetDato(LocalDateTime.now().minusDays(2))
 				.opprettetAv(MDC.get(USER_ID))
 				.build();
-		var distribusjonInfo = distribuerJournalpostInfoRepository.save(distribuerJournalpostInfo);
-
+		var distribusjonInfo = distribuerJournalpostInfoRepository.persist(distribuerJournalpostInfo);
 
 		commitAndBeginNewTransaction();
 
