@@ -7,8 +7,6 @@ import io.github.resilience4j.retry.RetryRegistry;
 import jakarta.jms.JMSException;
 import jakarta.jms.Message;
 import jakarta.jms.Queue;
-import jakarta.jms.QueueBrowser;
-import jakarta.jms.Session;
 import jakarta.jms.TextMessage;
 import jakarta.persistence.EntityManager;
 import no.nav.dokdistfordeling.DistribuerJournalpostService;
@@ -23,9 +21,7 @@ import no.nav.dokdistfordeling.to.DistribuerJournalpostResponseTo;
 import org.apache.activemq.artemis.core.server.embedded.EmbeddedActiveMQ;
 import org.apache.commons.io.IOUtils;
 import org.json.JSONObject;
-import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -47,7 +43,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jms.JmsException;
-import org.springframework.jms.core.BrowserCallback;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -62,8 +57,6 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -234,53 +227,6 @@ class Rdist002IT extends AbstractOauth2Test {
 		verify(exactly(1), postRequestedFor(urlEqualTo(BESTEM_DISTRIBUSJONSKANAL_URI)).withRequestBody(equalToJson(classpathToString("__files/distribuerjournalpost/distribuerjournalpostRequest-happy.json"))));
 		verify(exactly(1), postRequestedFor(urlEqualTo(SAF_GRAPHQL_URI)).withRequestBody(equalToJson(classpathToString("__files/saf/safrequest-happy.json"))));
 		verify(exactly(0), putRequestedFor(urlEqualTo("/rest/journalpostapi/555555555")));
-	}
-
-	@Test
-	@Disabled("Ingen garanti for at flere meldinger blir hindret fra å bli sendt uten å gjøre en større endring")
-	void skalReturnereSammeBestillingsIdOgSendeEnMeldingVedSamtidigeKallOgRetry() throws Exception {
-		setupDatabase();
-		stubSafGraphQl("saf/safGraphQlResponse-happy.json");
-		stubPdl("pdl/pdl-happy.json");
-		stubBestemDistribusjonskanal("bestemdistribusjonskanal/print.json");
-		putStubOppdaterJournalpost();
-
-		var request = new HttpEntity<>(createDistribuerJournalpostToBuilder().build(), createHappyPathHeaders());
-		var start = new CyclicBarrier(2);
-		String bestillingsId;
-		try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-			var first = executor.submit(() -> {
-				start.await(10, TimeUnit.SECONDS);
-				return callDistribuerJournalpostAndAssertResponseCode(request);
-			});
-			var second = executor.submit(() -> {
-				start.await(10, TimeUnit.SECONDS);
-				return callDistribuerJournalpostAndAssertResponseCode(request);
-			});
-			bestillingsId = first.get(30, TimeUnit.SECONDS).getBestillingsId();
-			assertThat(bestillingsId).isNotBlank();
-			assertThat(second.get(30, TimeUnit.SECONDS).getBestillingsId()).isEqualTo(bestillingsId);
-		}
-
-		assertThat(callDistribuerJournalpostAndAssertResponseCode(request).getBestillingsId()).isEqualTo(bestillingsId);
-		assertThat(distribuerJournalpostInfoRepository.findById(JOURNALPOST_ID).orElseThrow().getBestillingsId())
-				.isEqualTo(bestillingsId);
-
-		Integer messageCount = jmsTemplate.browse(qdist012, new BrowserCallback<>() {
-			@Override
-			public @Nullable Integer doInJms(Session session, QueueBrowser browser) throws JMSException {
-				int count = 0;
-				var messages = browser.getEnumeration();
-				while (messages.hasMoreElements()) {
-					messages.nextElement();
-					count++;
-				}
-				return count;
-			}
-		});
-
-		assertThat(messageCount).isEqualTo(1);
-		verify(exactly(1), putRequestedFor(urlEqualTo("/rest/journalpostapi/555555555")));
 	}
 
 	@Test
