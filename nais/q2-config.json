@@ -292,6 +292,11 @@
       "app": "ccm-next",
       "namespace": "teamccm",
       "cluster": "dev-gcp"
+    },
+    {
+      "app": "grunn-og-hjelpestonad",
+      "namespace": "grunn-og-hjelp",
+      "cluster": "dev-gcp"
     }
   ]
 }
