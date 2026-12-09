@@ -243,6 +243,11 @@
       "app": "ekspertbistand-backend",
       "namespace": "fager",
       "cluster": "prod-gcp"
+    },
+    {
+      "app": "mulighetsrommet-api",
+      "namespace": "team-mulighetsrommet",
+      "cluster": "prod-gcp"
     }
   ]
 }
